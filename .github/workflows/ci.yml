@@ -116,6 +116,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-node-pnpm
+      - run: pnpm test:scripts
       # Fails below the 80% thresholds in each package's vitest.config.ts.
       # shell: bash turns on pipefail, so tee does not hide a failing test run.
       - run: pnpm test:coverage 2>&1 | tee unit-tests.log

@@ -12,6 +12,7 @@
     "test:smoke": "bash scripts/smoke/compose-smoke.sh",
     "test:backend": "node scripts/test-backend.mjs test",
     "test:backend:coverage": "node scripts/test-backend.mjs test:coverage",
+    "test:scripts": "node --test \"scripts/**/*.test.mjs\"",
     "lint": "eslint .",
     "typecheck": "pnpm -r --if-present typecheck",
     "format": "pnpm -r --if-present format",

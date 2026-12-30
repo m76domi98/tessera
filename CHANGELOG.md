@@ -2,6 +2,11 @@
 
 Notable changes to Tessera, newest first. Dates are when the change was merged into `main`.
 
+## 2026-12-30
+
+### Tooling
+- Issues and pull requests are copied into a Notion database by a GitHub Action, for planning.
+
 ## 2026-12-05
 
 ### Tooling
