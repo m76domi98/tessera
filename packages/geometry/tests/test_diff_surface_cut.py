@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from diff.proximity import points_near_triangles
 from diff.surface_cut import Plane, cut
 from diff_meshes import area
 
@@ -56,3 +57,36 @@ def test_partly_covered_triangles_split_into_pieces_that_add_up():
         area(triangles), rel=1e-6
     )
     assert area(covered.triangles) == pytest.approx(area(swapped.triangles), rel=1e-4)
+
+
+TRIANGLE = np.array([[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]])
+
+
+@pytest.mark.parametrize(
+    ("point", "is_near"),
+    [
+        ((0.2, 0.2, 0.09), True),
+        ((0.2, 0.2, 0.11), False),
+        ((0.5, -0.09, 0.0), True),
+        ((0.5, -0.11, 0.0), False),
+        ((-0.06, -0.06, 0.0), True),
+        ((-0.08, -0.08, 0.0), False),
+    ],
+    ids=["over", "too-high", "by-edge", "too-far-from-edge", "by-corner", "too-far-from-corner"],
+)
+def test_point_is_near_a_triangle_up_to_the_distance(point, is_near):
+    near, _ = points_near_triangles(np.array([point]), TRIANGLE, 0.1)
+
+    assert len(near) == is_near
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize(
+    "line", [[[0, 0, 0], [1, 1, 1], [2, 2, 2]], [[0, 0, 0], [0, 0, 0], [2, 2, 2]]]
+)
+def test_point_on_a_triangle_without_area_is_near_it(line):
+    points = np.array([[1.5, 1.5, 1.5], [1.5, 1.5, 1.9]])
+
+    near, _ = points_near_triangles(points, np.array([line], dtype=np.float64), 0.1)
+
+    assert near.tolist() == [0]

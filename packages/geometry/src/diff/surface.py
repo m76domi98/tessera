@@ -1,9 +1,8 @@
 """Decide which parts of the surface are the same in both meshes."""
 
 import numpy as np
-import trimesh
-from rtree import index
 
+from .proximity import box_index, points_near_triangles
 from .surface_cut import Plane, cut, overlap_depth, width
 from .types import FloatArray, IntArray, Pieces, SurfaceSplit, WeldedMesh
 
@@ -78,7 +77,7 @@ def _covering_pairs(
         return np.zeros(0, dtype=np.int64), np.zeros((0, 3, 2))
     triangles = mesh.vertices[mesh.faces[free]]
     other_triangles = other.vertices[other.faces[other_free]]
-    boxes = _box_index(other_triangles, tau)
+    boxes = box_index(other_triangles, tau)
     faces, covers = [], []
     for start in range(0, len(free), CHUNK):
         chunk = triangles[start : start + CHUNK]
@@ -103,13 +102,6 @@ def _covering_pairs(
     return np.concatenate(faces), np.concatenate(covers)
 
 
-def _box_index(triangles: FloatArray, margin: float) -> index.Index:
-    properties = index.Property(dimension=3)
-    ids = np.arange(len(triangles), dtype=np.int64)
-    low, high = triangles.min(axis=1) - margin, triangles.max(axis=1) + margin
-    return index.Index((ids, low, high), properties=properties)
-
-
 def _same_plane(
     a: FloatArray, a_normals: FloatArray, b: FloatArray, b_normals: FloatArray, tau: float
 ) -> np.ndarray:
@@ -125,15 +117,8 @@ def _same_plane(
 
 def _lies_on(triangles: FloatArray, other: WeldedMesh, tau: float) -> np.ndarray:
     """Mask of triangles whose corners and centre are all within tau of the other surface."""
-    if len(triangles) == 0:
-        return np.zeros(0, dtype=bool)
     points = np.concatenate([triangles, triangles.mean(axis=1, keepdims=True)], axis=1)
-    flat = points.reshape(-1, 3)
-    other_triangles = other.vertices[other.faces]
-    hits, counts = _box_index(other_triangles, tau).intersection_v(flat, flat)
-    point = np.repeat(np.arange(len(flat)), counts.astype(np.int64))
-    closest = trimesh.triangles.closest_point(other_triangles[hits.astype(np.int64)], flat[point])
-    near = np.linalg.norm(closest - flat[point], axis=1) <= tau
-    touched = np.zeros(len(flat), dtype=bool)
-    touched[point[near]] = True
-    return touched.reshape(-1, 4).all(axis=1)
+    near, _ = points_near_triangles(points.reshape(-1, 3), other.vertices[other.faces], tau)
+    touched = np.zeros(points.shape[:2], dtype=bool)
+    touched.reshape(-1)[near] = True
+    return touched.all(axis=1)
