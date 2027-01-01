@@ -1,0 +1,45 @@
+name: Notion sync
+
+# Copies issues and pull requests into the project's Notion database. Every run
+# compares everything, so a missed or cancelled run is fixed by the next one.
+on:
+  issues:
+    types: [opened, edited, closed, reopened, labeled, unlabeled]
+  # pull_request runs for Dependabot get no secrets. This event does, so the job
+  # must only ever run code from main, never from the pull request.
+  pull_request_target:
+    types:
+      [opened, edited, closed, reopened, ready_for_review, converted_to_draft, labeled, unlabeled]
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+# One run at a time, or two runs could both create the same row.
+concurrency:
+  group: notion-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    # Off until the repo variable is set, so forks don't get failing runs.
+    if: vars.NOTION_DATA_SOURCE_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: node scripts/notion-sync/main.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_DATA_SOURCE_ID: ${{ vars.NOTION_DATA_SOURCE_ID }}
