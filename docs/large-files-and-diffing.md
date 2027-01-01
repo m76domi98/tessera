@@ -46,57 +46,87 @@ A large mesh commits fine into Tessera's own storage, then fails to mirror to Gi
 ## 2. Diffing
 
 ### Current state
-`packages/geometry/src/main.py`:
-```python
-@app.post("/diff")
-def diff_meshes(before_id: str, after_id: str):
-    raise HTTPException(status_code=501, detail="Not implemented")
-```
-`packages/backend/src/features/diff/diff.routes.ts` is a matching stub that returns 501. Nothing calls it. An early prototype classified vertices by nearest neighbour. It predates the public history and won't be carried forward, because the diff has to use the MeshGit algorithm (below).
+`POST /diff` in `packages/geometry/src/main.py` and `GET /api/diff` in `packages/backend/src/features/diff/diff.routes.ts` both return 501. Nothing calls them.
 
-### Target design
+### Decision (January 1, 2027)
+The diff uses **MeshGit** (Denning & Pellacini, [*MeshGit: Diffing and Merging Meshes for Polygonal Modeling*](https://gfx.cse.taylor.edu/projects/meshgit/meshgit-s13.pdf), SIGGRAPH 2013), followed by a **cleanup pass** of our own. This replaces the December 30 choice of a plain surface-distance diff for v0.1.
 
-**Endpoint contract**
-- `GET /api/diff?before=<commit_id>&after=<commit_id>` (backend) — resolves both commits → `mesh_id`s → fetches both files → proxies to geometry service.
-- `POST /diff` (geometry service) — takes both mesh files, returns the face matching and a per-face classification.
+- **Why MeshGit:** it matches elements between the two versions, so it can say a region moved instead of calling it deleted and re-added. Merge needs the same matching.
+- **Why the cleanup pass:** MeshGit compares connectivity as well as shape. STL exporters often split the same flat face into different triangles, and MeshGit reports that as a change. The paper names remeshed models as a case where its output is less informative (section 4.3).
 
-**Algorithm: MeshGit (required)**
+### Pipeline
 
-The diff must implement the MeshGit algorithm from Denning & Pellacini, *MeshGit: Diffing and Merging Meshes for Polygonal Modeling* (SIGGRAPH 2013). Don't substitute a simpler per-vertex distance check. That approach can't tell a moved region from a deleted one plus an added one, and merge needs a real correspondence between the two meshes.
+1. **Load and weld.** STL stores no shared vertices, so merge identical ones on load. Without this there is no adjacency to compare.
+2. **Match identical triangles.** Same three corners within the tolerance, in the same winding order. These start out matched, so the search spends its time on the region that changed.
+3. **MeshGit matching** on the rest (below).
+4. **Cleanup pass** on the faces MeshGit reports as changed (below).
+5. **Output:** triangles to draw, the matching, and summary numbers.
 
-MeshGit treats a diff as a **mesh edit distance**: find the partial matching between the elements of the two meshes that minimises a cost. The cost has three parts:
+### MeshGit matching
 
-- **Unmatched cost:** a constant for every vertex or face left unmatched. Unmatched elements in "before" are **removed**, and those in "after" are **added**.
-- **Geometric cost:** for matched elements, the difference in position and normal, so a match between distant or differently oriented faces is expensive.
-- **Adjacency cost:** for matched faces whose neighbours aren't matched to each other, so the matching respects the mesh's connectivity rather than only nearby positions.
+A diff is the partial matching between the vertices and faces of the two meshes that minimises the **mesh edit distance**, a sum of three costs:
 
-Finding the exact minimum is intractable, so MeshGit approximates it with an **iterative greedy** search:
+- **Unmatched:** 1 for every unmatched vertex or face, in either mesh.
+- **Geometric:** for each matched pair, `d / (d + 1) + (1 - n · n')`, where `d` is the distance between the two elements and `n`, `n'` are their normals. Lengths are first scaled so the average edge across both meshes is 1.
+- **Adjacency:** for neighbouring elements whose matches aren't neighbours (or that aren't matched), plus a smaller cost when matched neighbours end up a different distance apart. Both are divided by the number of neighbours, so high-valence vertices don't dominate.
 
-1. Seed candidates by spatial proximity. A KD-tree (`scipy.spatial.cKDTree`, already a dependency) over face centroids finds the nearby faces worth considering, so the search doesn't compare every pair.
-2. Greedy step: repeatedly add the match that lowers the total cost the most.
-3. Backtracking step: remove matches whose removal lowers the cost (typically ones that broke adjacency).
-4. Repeat 2–3 until the cost stops improving.
+The exact minimum is intractable, so the paper approximates it:
 
-Matched faces whose geometry changed are **modified** (moved or reshaped), which is distinct from added or removed.
+1. **Initialise:** match each element to its nearest neighbour if the geometric distance is under 0.1.
+2. **Greedy step:** repeatedly make the single change (add or remove a match) that lowers the cost most, until no change helps. Candidates are the 10 nearest neighbours plus elements within 2 hops, including around the matches of adjacent elements. Then drop ill-formed matches, such as a face whose vertices match in the wrong order.
+3. **Backtracking step:** unmatch small matched regions, under 8% of their connected component by face count. They are usually bad early guesses.
+4. Run steps 2 and 3 **four times in total**. After each round, reduce the geometric cost by a quarter and halve the 8% threshold.
 
-STL-specific prep: STL is a triangle soup with no shared vertices, so the adjacency cost only works after vertices are welded. The cleaning step (`trimesh` `process()`) already merges vertices on upload. The diff should assert that, not redo it.
+The matching then reads as edits:
 
-**Merge builds on the same matching.** MeshGit's merge diffs each branch against the common ancestor, splits each diff into independent edit operations (connected groups of changed elements), and applies the operations that don't overlap. Two operations conflict when they touch the same ancestor elements. This is what Phase 5's "detect overlapping regions" means, so the diff's output has to keep the matching, not only the colours.
+| Result | Meaning |
+|---|---|
+| Unmatched face in "before" | Removed |
+| Unmatched face in "after" | Added |
+| Matched face with mismatched adjacency | Removed and added again |
+| Matched vertex with a different position | Moved |
+| Everything else | Unchanged |
 
-**Performance** (target: <5s per PRD)
-- The KD-tree candidate pruning in step 1 is what keeps the greedy search tractable. Measure the cost per iteration on real STLs before tuning anything else.
-- Most real edits are local: faces that match exactly (same position and same neighbours) can be fixed up front, so the iterations only work on the changed region.
-- Cache results keyed by `(before_id, after_id)` — diffs are deterministic and re-requested often (page refresh, multiple viewers).
-- Move computation off the request/response cycle for large meshes — background job, frontend polls or gets pushed a "ready" event, rather than holding an HTTP request open.
-- Response payload: a compact binary buffer (1 byte per face = status code) plus the matching, not a JSON array — the status buffer feeds straight into a Three.js `BufferAttribute`.
+### Cleanup pass (Tessera addition)
 
-**Frontend**
-- `Viewer.jsx` needs to accept diff data alongside mesh data and apply it as a per-face color attribute on the `BufferGeometry` — green = added, red = removed, gray = unchanged. Colors are hardcoded (viewport colors are intentionally not theme-driven), consistent with how mesh/edge colors already work.
+For each face reported as added or removed, find the reported faces in the other version that lie on the same plane (within the tolerance) and face the same way, and cut away the part they cover. Only what's left is drawn as changed. A plate with a new hole then shows the hole, not the whole re-split top face.
 
-### Open questions (not decided yet)
-- How to show **modified** faces: a fourth viewport color, or the before/after slider only.
-- Rigid moves. MeshGit doesn't align the two models first, so a model that was only rotated or moved shows up as mostly modified. An optional alignment step before matching (for example ICP) could fix that. It is not in V1.
-- Whether decimation can still help on very large meshes. Decimating changes the topology that MeshGit matches on, so at most it could give a quick preview that the full diff then replaces.
-- Job queue choice for async diff computation, if/when synchronous proves too slow in practice — don't add one speculatively, measure first.
+- One triangle can be partly changed, so the output is triangles, not a label per original face.
+- This affects only what is **drawn** and the area totals. The matching is kept as MeshGit produced it, because merge needs the real connectivity.
+- It needs polygon clipping (`shapely`) and a 3D box index (`rtree`), both new dependencies.
+
+An early experiment ran the clipping alone, without MeshGit. It recovered a drilled plate's changed area to within 0.03% in 0.13 s, and took 0.36 s on an 82k-face sphere with a local cut. Re-splitting every triangle of a 20k-face sphere took 13 s, so dense meshes need a faster version. Those times leave out file loading and building the output triangles.
+
+### Tolerance
+
+`tau = 1e-5 × the "before" mesh's bounding box diagonal`. The paper has no tolerance: any movement counts. This is ours, so float32 rounding in STL doesn't show up as edits. Models far from the origin need a larger floor, because float32 spacing grows with the coordinates. Its size is still open.
+
+### Interface
+
+- **Geometry service:** `POST /diff` takes the `before` and `after` files and returns:
+  - `unchanged` triangles (from "after"), with how far each vertex moved;
+  - `added` and `removed` triangles;
+  - the matching: face pairs and vertex pairs;
+  - a summary: areas, volume change (`n/a` unless both meshes are watertight), bounding boxes, and the tolerance used.
+- **Backend:** `GET /api/diff?before=<commit_id>&after=<commit_id>` checks that the caller owns both commits and that they're in the same project. It applies a per-user limit before any geometry work and caches the result per commit pair.
+- **Viewer:** added is green, removed is red, unchanged is gray, and moved is blue, stronger the further a vertex moved (as in the paper). Colors are fixed, not theme-driven.
+
+The same input always gives the same output, byte for byte, so results can be cached and tested against stored files.
+
+### Performance
+The target is under 5 s. The paper reports 14.5 s for 11,475 faces and 585 s for 166,974 faces, on 2013 hardware. Matching identical triangles first should help most on local edits. **Time the matching on a mesh of about 10k faces before building the endpoint or the viewer.** If it misses the target, decide then between optimising it and running it as a background job.
+
+### Known limits
+- **Re-exported curves:** a cylinder exported with 96 segments instead of 64 is a different surface, so it shows as changed. The cleanup pass only helps on flat areas.
+- **Large moves with connectivity changes** may not be matched (the paper's main limitation).
+- **No alignment step:** both versions are assumed to share a coordinate system. A part that was rotated as a whole shows as mostly moved or changed.
+- **New walls are added surface:** drilling a hole shows its walls in green and the missing caps in red.
+
+### Merge builds on the same matching
+MeshGit's merge diffs each branch against the common ancestor, splits each diff into groups of connected edits, and applies the groups that don't overlap. Two groups conflict when they touch the same ancestor elements. That's why the diff keeps the matching and not only the colors.
+
+### Open questions
+- The tolerance floor for models far from the origin.
+- Whether decimation could give a quick preview on very large meshes. It changes the connectivity MeshGit matches on, so it could never be the final result.
 - Whether large-mesh GitHub mirroring becomes real LFS or stays "skip and tell the user."
-- Delta-based commit storage — blocked on diff shipping first.
+- Delta-based commit storage, which waits for the diff to ship.

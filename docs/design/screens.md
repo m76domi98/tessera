@@ -37,10 +37,10 @@ One commit in full.
 Two versions laid over each other.
 
 - Base and compare pickers, a swap button, and diff options.
-- Added geometry `#5E8A4B`, removed `#C9584D`, unchanged keeps the mesh color. The colors are fixed, not tied to the theme.
+- Added geometry `#5E8A4B`, removed `#C9584D`, unchanged keeps the mesh color. Moved vertices are blue, stronger the further they moved; the exact blue still needs to be picked in Figma. The colors are fixed, not tied to the theme.
 - An overlay opacity slider, and an Overlay / Side by side toggle.
 - A summary of faces added, faces removed, and volume change, plus a list of changed regions. Clicking a region focuses the camera on it.
-- Data: `GET /api/diff?before=&after=` (currently returns 501, to be ported from the diff work).
+- Data: `GET /api/diff?before=&after=` (currently returns 501). See the [design notes](../large-files-and-diffing.md).
 - Done when a diff of two 10 MB meshes renders in under 5 s, the PRD target.
 
 ## 4. Branch Graph

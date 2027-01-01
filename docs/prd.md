@@ -186,7 +186,7 @@ Store:
 
 ## FR3 Visual Diff
 
-Algorithm: MeshGit (Denning & Pellacini, SIGGRAPH 2013), a mesh edit distance found by iterative greedy matching. See [large-files-and-diffing.md](large-files-and-diffing.md).
+Algorithm: MeshGit (Denning & Pellacini, SIGGRAPH 2013), a mesh edit distance found by iterative greedy matching, plus a cleanup pass so re-split flat faces don't show as changes. See [large-files-and-diffing.md](large-files-and-diffing.md).
 
 Modes:
 
@@ -198,6 +198,7 @@ Modes:
 Color Rules:
 Green → Added
 Red → Removed
+Blue → Moved
 Gray → Unchanged
 
 ---

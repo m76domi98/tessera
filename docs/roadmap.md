@@ -1,6 +1,6 @@
 # Roadmap
 
-Last updated: December 5, 2026
+Last updated: January 1, 2027
 
 ## Where things are
 
@@ -12,7 +12,7 @@ Tessera can take an STL upload, clean it, store it as a commit, show the project
 
 What isn't there yet:
 
-- **Visual diff:** not started. It will use the MeshGit algorithm.
+- **Visual diff:** designed, not built. It uses the MeshGit algorithm plus a cleanup pass.
 - **Branching and merging:** none yet.
 - **Frontend:** still plain JSX, with all state in `App.jsx` and the old palette. A few Vitest tests.
 - **CLI:** a `login`/`whoami` skeleton only.
@@ -20,21 +20,31 @@ What isn't there yet:
 
 ## Order of work
 
-The order below puts the visual diff first, because it's the core of the product and branching and merging build on it. Weeks are targets, starting December 7, 2026. Numbers are GitHub issues.
+The visual diff comes first. It's the core of the product, and branching and merging build on it. CI, tooling and dependency work waits unless it blocks the diff. Numbers are GitHub issues.
 
-| Week | Focus | Work |
-|---|---|---|
-| 1 | Finish the CI core | Compose smoke test (#35), build every package and image (#37), protect `main` (#36), Windows test command (#52), dependency audit (#46) |
-| 1–2 | Open decisions | Diff output format (#43), repair or reject non-manifold edges (#56), versioned migrations (#40), CLI tests (#41) |
-| 2 | Geometry contract | Reject bad count headers (#57), contract test (#38), cleaning property tests (#42), golden-file regression tests (#45) |
-| 3 | Diff acceptance tests | Write the diff tests first (#43), split the geometry service into `api`, `cleaning` and `diff` modules |
-| 4–5 | Visual diff backend | MeshGit matching in the geometry service, `GET /api/diff`, results cached per commit pair |
-| 5–7 | Frontend restructure and diff viewer | Feature folders, `.tsx`, Figma palette, tests at 80%, studio-look viewer with the diff overlay, Playwright smoke test (#48) |
-| 7 | Known debt | Streamed uploads with the ownership check first, commit pagination, pinned base image, mesh provenance |
-| 8–9 | Branching | Branch refs, compare-and-swap on the ref, migration tests (#39), branch graph screen |
-| 10–11 | Merge | Three-way merge with auto-merge for non-overlapping edits, diff and merge property tests (#44) |
-| 12–13 | Conflict resolution UI | Keep left, keep right, or manual selection in the viewport |
-| Later | Not blocking V1 | Landing and sign-in screens, CLI in TypeScript, MeshFix fallback, CodeQL and Trivy (#47), docs-only CI skip (#49), mutation testing (#50), object storage, sharing |
+**v0.1: a visual diff between two commits in the same project**
+
+| Step | Work |
+|---|---|
+| 1 | Diff acceptance tests, written before the code: identical, tiny shift, re-split triangles, added boss, drilled hole, before and after swapped (#43) |
+| 2 | MeshGit matching in a `diff` module in the geometry service, timed on a mesh of about 10k faces before anything is built on it |
+| 3 | Cleanup pass, so re-split flat faces don't show as changes |
+| 4 | `POST /diff` in the geometry service, with size limits |
+| 5 | `GET /api/diff` in the backend: ownership checks on both commits, a per-user limit, results cached per commit pair |
+| 6 | Diff toggle in the current viewer, then a stats badge |
+| 7 | Before release: regression tests (#45), reject bad count headers (#57), a decision on non-manifold edges (#56), README showing the diff working |
+
+**After v0.1, in order**
+
+| Focus | Work |
+|---|---|
+| Geometry contract | Contract test (#38), cleaning property tests (#42) |
+| Frontend restructure | Feature folders, `.tsx`, Figma palette, tests at 80%, studio-look viewer, Playwright smoke test (#48) |
+| Known debt | Streamed uploads with the ownership check first, commit pagination, pinned base image, mesh provenance |
+| Branching | Versioned migrations (#40), branch refs, compare-and-swap on the ref, migration tests (#39), branch graph screen |
+| Merge | Three-way merge with auto-merge for non-overlapping edits, diff and merge property tests (#44) |
+| Conflict resolution UI | Keep left, keep right, or manual selection in the viewport |
+| Later | Landing and sign-in screens, CLI in TypeScript and its tests (#41), GitHub mirror size limit (#62), MeshFix fallback, CodeQL and Trivy (#47), docs-only CI skip (#49), mutation testing (#50), in-memory storage for tests (#51), object storage, sharing |
 
 ## Where it's going
 
@@ -100,7 +110,7 @@ These follow the PRD's MVP order.
 
 - [x] Upload, render, and mesh cleaning
 - [x] Commit history (linear)
-- [ ] **Visual diff:** `GET /api/diff?before&after`, using the **MeshGit algorithm** (Denning & Pellacini, SIGGRAPH 2013) in the geometry service: an iterative greedy match that minimises the mesh edit distance (unmatched, geometric, and adjacency costs), with a KD-tree only to find candidate matches. Results cached per commit pair, colors applied per face in the viewer. Design notes: [large-files-and-diffing.md](large-files-and-diffing.md)
+- [ ] **Visual diff:** `GET /api/diff?before&after`, using the **MeshGit algorithm** (Denning & Pellacini, SIGGRAPH 2013) in the geometry service: an iterative greedy match that minimises the mesh edit distance (unmatched, geometric, and adjacency costs), with a KD-tree only to find candidate matches. A cleanup pass then removes flat faces that were only split differently. Results cached per commit pair, added, removed, moved and unchanged geometry colored in the viewer. Design notes: [large-files-and-diffing.md](large-files-and-diffing.md)
 - [ ] **Branching:** branch refs per project that point at a commit (a branch is a ref, not a column on the commit), so a commit's parent is no longer always the latest commit. This drops the one-child-per-parent unique index (`commits_parent_unique`); concurrent commits to the same branch are then guarded by a compare-and-swap on the branch ref instead
 - [ ] **Merge:** MeshGit's three-way merge. Diff each branch against the common ancestor, split each diff into edit operations, auto-merge the operations that don't touch the same ancestor elements, and flag the ones that do as conflicts
 - [ ] **Conflict resolution UI:** keep left, keep right, or manual selection in the viewport
