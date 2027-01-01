@@ -8,6 +8,9 @@ import shapely
 from .types import FloatArray, IntArray, Pieces
 
 POLYGON = 3  # shapely's geometry type id
+# Overlays snap to a grid of this fraction of the tolerance. Without one, GEOS can return the
+# wrong polygon, with no error, when two corners differ only by rounding.
+GRID_FRACTION = 1e-3
 
 
 @dataclass(frozen=True)
@@ -79,20 +82,20 @@ def cut(
     `cover[i]` is a 2D triangle in the plane of triangle `face[i]`; `face` is ascending.
     Triangles that are wholly covered or uncovered come back untouched.
     """
-    rows = np.arange(len(triangles))
+    rows, grid = np.arange(len(triangles)), GRID_FRACTION * tau
     outline = shapely.polygons(plane.project(triangles, rows))
     has_cover, covered = _closed_unions(shapely.polygons(cover), face, tau)
 
     left, left_row = shapely.get_parts(
-        shapely.difference(outline[has_cover], covered), return_index=True
+        shapely.difference(outline[has_cover], covered, grid_size=grid), return_index=True
     )
     wide = ~shapely.is_empty(shapely.buffer(left, -tau / 2))
     left, left_face = left[wide], has_cover[left_row[wide]]
 
     partly = np.unique(left_face)
-    _, left_union = _unions(left, left_face)
+    _, left_union = _unions(left, left_face, grid)
     rest, rest_row = shapely.get_parts(
-        shapely.difference(outline[partly], left_union), return_index=True
+        shapely.difference(outline[partly], left_union, grid_size=grid), return_index=True
     )
     bare = np.setdiff1d(rows, has_cover)
     whole = np.setdiff1d(has_cover, partly)
@@ -133,12 +136,12 @@ def _closed_unions(
     polygons: np.ndarray, group: IntArray, tau: float
 ) -> tuple[IntArray, np.ndarray]:
     """Union per group, with gaps narrower than 2 tau closed and the outer edge left in place."""
-    groups, union = _unions(polygons, group)
+    groups, union = _unions(polygons, group, GRID_FRACTION * tau)
     grown = shapely.buffer(union, tau, join_style="mitre")
     return groups, shapely.buffer(grown, -tau, join_style="mitre")
 
 
-def _unions(polygons: np.ndarray, group: IntArray) -> tuple[IntArray, np.ndarray]:
+def _unions(polygons: np.ndarray, group: IntArray, grid: float) -> tuple[IntArray, np.ndarray]:
     """The distinct groups, ascending, and the union of each one's polygons.
 
     `group` is ascending. Groups of similar size share one padded array, so shapely runs one
@@ -153,5 +156,5 @@ def _unions(polygons: np.ndarray, group: IntArray) -> tuple[IntArray, np.ndarray
         inside = column < count[rows, None]
         padded = np.full(inside.shape, None, dtype=object)
         padded[inside] = polygons[(start[rows, None] + column)[inside]]
-        union[rows] = shapely.union_all(padded, axis=1)
+        union[rows] = shapely.union_all(padded, axis=1, grid_size=grid)
     return groups, union
