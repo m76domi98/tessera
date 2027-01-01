@@ -61,3 +61,4 @@ packages/frontend/src/context/AuthContext.jsx
 coverage/
 
 docs/design/possible/*
+.coverage
