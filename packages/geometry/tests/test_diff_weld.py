@@ -2,10 +2,13 @@
 
 import numpy as np
 import pytest
+import trimesh
 
 from diff.types import InvalidMeshError
-from diff.weld import weld
-from diff_meshes import box
+from diff.weld import load_and_weld, weld
+from diff_meshes import box, stl_bytes, stored_triangles
+
+HEADER_BYTES = 80
 
 TRIANGLE = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
 OTHER_TRIANGLE = [[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [0.0, 1.0, 1.0]]
@@ -99,3 +102,75 @@ def test_welding_does_not_change_the_triangles_passed_in():
 def test_unusable_triangles_are_refused(triangles):
     with pytest.raises(InvalidMeshError):
         weld(triangles)
+
+
+def _with_face_count(stl: bytes, count: int) -> bytes:
+    """The binary STL with the face count in its header replaced."""
+    return stl[:HEADER_BYTES] + count.to_bytes(4, "little") + stl[HEADER_BYTES + 4 :]
+
+
+def test_binary_stl_loads_as_a_welded_mesh_of_its_float32_values():
+    cube = box(hi=(0.1, 0.2, 0.3))
+    stl = stl_bytes(cube)
+
+    mesh = load_and_weld(stl)
+
+    assert mesh.vertices.shape == (8, 3)
+    assert np.array_equal(mesh.vertices[mesh.faces], stored_triangles(stl))
+    assert mesh.vertices[mesh.faces] == pytest.approx(cube, abs=1e-7)
+
+
+def test_ascii_stl_loads_too():
+    ascii_stl = trimesh.Trimesh(**trimesh.triangles.to_kwargs(box())).export(file_type="stl_ascii")
+
+    mesh = load_and_weld(ascii_stl.encode())
+
+    assert np.array_equal(mesh.vertices[mesh.faces], box())
+
+
+def test_degenerate_faces_in_a_file_are_dropped():
+    triangles = np.array([TRIANGLE, REPEATED_CORNER, OTHER_TRIANGLE])
+
+    mesh = load_and_weld(stl_bytes(triangles))
+
+    assert np.array_equal(mesh.vertices[mesh.faces], np.array([TRIANGLE, OTHER_TRIANGLE]))
+
+
+CUBE_STL = stl_bytes(box())
+
+
+@pytest.mark.parametrize(
+    "stl",
+    [
+        b"",
+        b"not an stl file" * 10,
+        bytes(84),
+        CUBE_STL[:-1],
+        CUBE_STL[:300],
+        CUBE_STL + b"\x00",
+        stl_bytes(np.array([REPEATED_CORNER, COLLINEAR])),
+        _with_face_count(CUBE_STL, 11),
+        # trimesh 4.4.9 wraps this count to 12 in uint32 and then sizes an array from it
+        _with_face_count(CUBE_STL, 12 + 2**31),
+        b"solid\nfacet\nvertex 0 0 0\nvertex 1 0 0\nendfacet\nendsolid",
+        b"solid\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 one 0\nendsolid",
+        b"solid\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 nan 0\nendsolid",
+    ],
+    ids=[
+        "empty",
+        "random-bytes",
+        "zero-faces",
+        "one-byte-short",
+        "truncated",
+        "trailing-byte",
+        "all-degenerate",
+        "count-too-small",
+        "count-wraps-uint32",
+        "ascii-missing-corner",
+        "ascii-not-a-number",
+        "ascii-nan",
+    ],
+)
+def test_unusable_stl_is_refused(stl):
+    with pytest.raises(InvalidMeshError):
+        load_and_weld(stl)
