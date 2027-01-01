@@ -22,4 +22,4 @@ addopts = "-ra"
 extend-immutable-calls = ["fastapi.File", "fastapi.Depends", "fastapi.Query"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["main", "support"]
+known-first-party = ["main", "support", "diff", "diff_meshes"]
